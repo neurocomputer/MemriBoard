@@ -6,12 +6,10 @@
 
 import os
 import platform
-import requests 
 from PyQt5 import uic
 from PyQt5.QtWidgets import QDialog, QFileDialog
-from PyQt5.QtCore import QThread, pyqtSignal, QMutex
-from manager.remote import RemoteConnect
-from flask import jsonify
+from PyQt5.QtCore import QThread, pyqtSignal
+from manager.remote import DEFAULT_ADDRESS, RemoteConnect
 
 class Settings(QDialog):
     """
@@ -20,7 +18,6 @@ class Settings(QDialog):
 
     GUI_PATH = os.path.join("gui","uies","settings.ui")
     lang_pack = {}
-    uri: str
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -39,33 +36,41 @@ class Settings(QDialog):
         self.ui.button_connect.clicked.connect(self.connect)
         self.ui.button_disconnect.clicked.connect(self.disconnect)
         # заполнение параметров
-        #self.uri = '127.0.0.1:12345'
-        self.uri = 'http://u3521007.isp.regruhosting.ru'
-        #self.ui.lineedit_uri.setText('127.0.0.1:12345')
-        self.ui.lineedit_uri.setText('http://u3521007.isp.regruhosting.ru')
+        self.worker = None
+        connect_dialog = getattr(parent, "connect_dialog", None)
+        address = connect_dialog.ui.edit_server.text() if connect_dialog is not None else DEFAULT_ADDRESS
+        self.ui.lineedit_uri.setText(address)
         self.fill_settings()
 
     def connect(self):
-        #self.uri = 'http://' + self.ui.lineedit_uri.text()
-        self.uri = self.ui.lineedit_uri.text()
-        try:
-            self.ui.text_log.append(f'Подключение к {self.uri}')
-            response = requests.get(self.uri + '/ping')
-            if response.status_code == 200:
-                self.ui.text_log.append(f'Успех')
-                response = requests.post(self.uri + '/clean_all')
-                print("---->", response)
-                self.start_thread()
-            else:
-                self.ui.text_log.append(f'Ошибка')
-        except Exception as e:
-            self.ui.text_log.append(f'Ошибка: {e}')
-
-    def start_thread(self):
-        self.start_thread = RemoteThread(parent=self, interface=RemoteConnect())
-        # self.start_thread._mutex = mt
-        self.start_thread.logging.connect(self.on_logging)
-        self.start_thread.start()
+        if self.worker is not None and self.worker.isRunning():
+            self.ui.text_log.append("Исполнитель уже подключён. Сначала отключите его.")
+            return
+        key = self.ui.lineedit_session_key.text()
+        if not key.strip():
+            self.ui.text_log.append("Введите ключ безопасности.")
+            self.ui.lineedit_session_key.setFocus()
+            return
+        interface = RemoteConnect()
+        if not interface.connect(self.ui.lineedit_uri.text(), key):
+            self.ui.text_log.append(f"{interface.uri} — {interface.connection_error}")
+            return
+        connect_dialog = getattr(self.parent, "connect_dialog", None)
+        if connect_dialog is not None:
+            connect_dialog.ui.edit_server.setText(interface.uri)
+        self.ui.text_log.append(f"Вход в сессию выполнен на {interface.uri}.")
+        manager = self.parent.man
+        if not manager.connected_flag or manager.conn.board_type == "remote":
+            self.ui.text_log.append(
+                "Для выполнения команд подключите локальную плату или симулятор "
+                "и снова нажмите «Войти по ключу»."
+            )
+            return
+        if self.worker is not None:
+            self.worker.deleteLater()
+        self.worker = RemoteThread(parent=self, interface=interface, connector=manager.conn)
+        self.worker.logging.connect(self.on_logging)
+        self.worker.start()
 
     def on_logging(self, value):
         """
@@ -75,8 +80,14 @@ class Settings(QDialog):
 
     def disconnect(self):
         self.ui.text_log.clear()
-        self.start_thread.need_stop = True
+        if self.worker is not None:
+            self.worker.requestInterruption()
         self.close()
+
+    def stop_remote_worker(self):
+        if self.worker is not None:
+            self.worker.requestInterruption()
+            self.worker.wait()
 
     def change_language(self):
         """
@@ -176,36 +187,33 @@ class RemoteThread(QThread):
 
     logging = pyqtSignal(str)
 
-    def __init__(self, parent=None, interface=None):
-        QThread.__init__(self, parent)
-        self.parent = parent
+    def __init__(self, parent, interface, connector):
+        super().__init__(parent)
         self.interface = interface
-        self.need_stop = False # нужна остановка
+        self.connector = connector
 
     def run(self):
-        """
-        Запуск потока посылки тикета
-        """
         self.logging.emit('Поток запущен.')
-        while not self.need_stop:
-            status = self.interface.check_data(mode='task')
-            if not status:
+        while not self.isInterruptionRequested():
+            ok, task, ticket, claim = self.interface.claim_task()
+            if not ok:
+                self.msleep(100)
                 continue
-            status, task = self.interface.get_task()
-            if status:
-                try:
-                    self.logging.emit('Данные получены.')
-                    self.logging.emit(f'{task}')
-                    result = self.parent.parent.man.conn.impact(task)
-                    self.logging.emit(f'{result}')
-                    status = self.interface.send_result(result)
-                    if status:
-                        self.logging.emit('Результат отправлен.')
-                    else:
-                        self.logging.emit('Результат не отправлен')
-                except:
-                    status = self.interface.send_result((0,0))
-                    self.logging.emit('Ошибка при emite таски')
+            if self.isInterruptionRequested() or not self.interface.confirm_task(ticket, claim):
+                continue
+            error = False
+            try:
+                result = self.connector.impact(task)
+            except Exception:
+                error = True
+                result = None
+                self.logging.emit("Ошибка выполнения задачи.")
+            sent = self.interface.complete_task(result, ticket=ticket, claim=claim, error=error)
+            while sent is None and not self.isInterruptionRequested():
+                self.msleep(500)
+                sent = self.interface.complete_task(result, ticket=ticket, claim=claim, error=error)
+            if sent:
+                self.logging.emit("Результат отправлен.")
             else:
-                self.logging.emit('Данные не получены.')
+                self.logging.emit("Результат не отправлен.")
         self.logging.emit('Поток остановлен.')

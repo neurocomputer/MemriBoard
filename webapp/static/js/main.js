@@ -103,19 +103,24 @@ async function startMeasurement() {
         // Получаем потоковое чтение ответа (SSE - Server-Sent Events)
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let pending = '';
         
         // Бесконечный цикл чтения поступающих точек
         while (true) {
             const { done, value } = await reader.read();
-            if (done) break;  // Поток закрыт
+            if (done) throw new Error('Поток измерения оборвался.');
             
-            const chunk = decoder.decode(value);
-            const lines = chunk.split('\n');
+            pending += decoder.decode(value, { stream: true });
+            const lines = pending.split('\n');
+            pending = lines.pop();
             
             for (const line of lines) {
                 if (line.startsWith('data: ')) {
                     const data = line.slice(6);  // Убираем префикс "data: "
                     
+                    if (data.startsWith('ERROR ')) {
+                        throw new Error(data.slice(6));
+                    }
                     if (data === 'DONE') {
                         // Измерение завершено
                         await loadHistory();                 // Обновляем историю

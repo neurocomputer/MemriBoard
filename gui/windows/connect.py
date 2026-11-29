@@ -7,10 +7,10 @@
 import os
 from sys import platform
 from PyQt5 import uic
-from PyQt5.QtWidgets import QDialog
+from PyQt5.QtWidgets import QDialog, QInputDialog, QLineEdit
 from PyQt5.QtSerialPort import QSerialPortInfo
-import requests
 from gui.src import show_choose_window
+from manager.remote import DEFAULT_ADDRESS, RemoteConnect
 
 class ConnectDialog(QDialog):
     """
@@ -47,7 +47,7 @@ class ConnectDialog(QDialog):
         self.update_crossbar_list()
         self.update_board_list()
         self.on_combo_board_type_changed()
-        self.ui.edit_server.setText('http://u3521007.isp.regruhosting.ru')
+        self.ui.edit_server.setText(DEFAULT_ADDRESS)
         # блокировка выбора плат
         self.ui.combo_board_type.setDisabled(self.parent.man.get_meta_info()["lock_board_type"])
 
@@ -118,13 +118,19 @@ class ConnectDialog(QDialog):
         self.ui.label_3.setVisible(state)
         self.ui.edit_server.setVisible(state)
         self.ui.button_ping.setVisible(state)
+        self.ui.button_settings.setText(
+            "Настройки сессии" if state else self.lang_pack.get("settings", "Настройки")
+        )
         self.update_window_size()
 
     def _settings(self) -> None:
         """
         Настройки
         """
-        self.parent.show_settings_dialog()
+        if self.ui.combo_board_type.currentText() == "remote":
+            self.parent.show_settings_dialog(server_address=self.ui.edit_server.text())
+        else:
+            self.parent.show_settings_dialog()
 
     def update_port_list(self) -> None:
         """
@@ -188,29 +194,9 @@ class ConnectDialog(QDialog):
         self.ui.combo_board_type.addItems(board_list)
 
     def ping_server(self):
-        """
-        Пинг сервера
-        """
-        url_raw = self.ui.edit_server.text()
-        # if url_raw.startswith("http://"):
-        #     url_raw = url_raw.replace("http://","")
-        # if len(url_raw.split(":")) == 2:
-        #     url = 'http://' + url_raw + '/ping'
-        # else:
-        #     url = 'http://' + url_raw + ':12345/ping' # http://172.19.0.1:12345/ping
-        url = url_raw + '/ping'
-        try:
-            response = requests.get(url, timeout=100) # todo: разобраться с таймаутом
-            if response.status_code == 200:
-                self.ui.button_ping.setStyleSheet("background-color: lime;")
-            else:
-                print(f"Ошибка сервера: {response.status_code}")
-                self.ui.button_ping.setStyleSheet("background-color: red;")
-        except requests.exceptions.ConnectionError:
-            print(f"Ошибка: Не удалось подключиться к серверу по адресу {url}")
-            self.ui.button_ping.setStyleSheet("background-color: red;")
-        except Exception as e:
-            print(f"Произошла ошибка: {e}")
+        ok = RemoteConnect().ping(self.ui.edit_server.text())
+        color = "lime" if ok else "red"
+        self.ui.button_ping.setStyleSheet(f"background-color: {color};")
 
     def update_window_size(self):
         """
@@ -282,12 +268,26 @@ class ConnectDialog(QDialog):
             combo_board_type = self.ui.combo_board_type.currentText()
             self.parent.man.board_type = combo_board_type
             if combo_board_type == 'remote':
-                connected_flag = self.parent.man.connect(address = self.ui.edit_server.text())
+                key, accepted = QInputDialog.getText(
+                    self, "Общая сессия",
+                    "Введите ключ общей сессии. Новый ключ создаст сессию, существующий откроет её.\n"
+                    "Второй пользователь вводит этот же ключ в настройках на том же сервере.",
+                    QLineEdit.Password,
+                )
+                if not accepted or not key.strip():
+                    return
+                connected_flag = self.parent.man.connect(
+                    address=self.ui.edit_server.text(),
+                    secret_key=key,
+                    create_session=True,
+                )
                 if connected_flag:
                     self.accept_connet()
                 else:
-                    message = self.lang_pack.get("board_error") + str(combo_board_type)
-                    self.ui.label_status.setText(message)
+                    interface = self.parent.man.conn.interface
+                    self.ui.label_status.setWordWrap(True)
+                    self.ui.label_status.setText(f"{interface.uri} — {interface.connection_error}")
+                    self.update_window_size()
             elif self.parent.man.cb_type != 'simulator':
                 # попытка подключения
                 if combo_board_type == 'offline':

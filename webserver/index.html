@@ -52,35 +52,83 @@
             updateGraph();
             renderTable([]);
             
-            await fetch('/start_measurement', {method: 'POST'});
-            getNextResult();
-        }
-        
-        async function getNextResult() {
-            const resp = await fetch('/get_result');
-            const data = await resp.json();
-            
-            if (data.data) {
-                points.push({
-                    num: points.length + 1,
-                    time: new Date().toLocaleString(),
-                    x: data.data.voltage,
-                    y: data.data.current
+            try {
+                const measurementId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                    byte => byte.toString(16).padStart(2, '0')).join('');
+                await fetchMeasurement('/start_measurement', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({measurement_id: measurementId})
                 });
-                updateGraph();
-                renderTable(points);
-                getNextResult();
-            } else {
-                const statusResp = await fetch('/check_status');
-                const status = await statusResp.json();
-                
-                if (!status.is_processing) {
-                    isMeasuring = false;
-                    startBtn.disabled = false;
-                    startBtn.textContent = 'СНЯТЬ ВАХ';
-                } else {
-                    setTimeout(getNextResult, 500);
+                await pollResults(measurementId);
+                finishMeasurement();
+            } catch (error) {
+                finishMeasurement(error.message);
+            }
+        }
+
+        function finishMeasurement(error) {
+            isMeasuring = false;
+            startBtn.disabled = false;
+            startBtn.textContent = 'СНЯТЬ ВАХ';
+            if (error) window.alert(error);
+        }
+
+        const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+        async function fetchMeasurement(url, options = {}) {
+            for (let attempt = 0; attempt < 6; attempt++) {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 5000);
+                let response;
+                let data;
+                try {
+                    response = await fetch(url, {
+                        ...options, cache: 'no-store', signal: controller.signal
+                    });
+                    data = await response.json();
+                } catch (error) {
+                    if (attempt === 5) throw new Error('Связь с сервером измерений прервана.');
+                    await delay(500);
+                    continue;
+                } finally {
+                    clearTimeout(timeout);
                 }
+                if (!response.ok) {
+                    if (response.status >= 500 && attempt < 5) {
+                        await delay(500);
+                        continue;
+                    }
+                    throw new Error(data.error || 'Ошибка сервера измерений.');
+                }
+                return data;
+            }
+        }
+
+        async function pollResults(measurementId) {
+            let cursor = 0;
+            while (true) {
+                const params = new URLSearchParams({measurement_id: measurementId, cursor});
+                const result = await fetchMeasurement('/get_result?' + params);
+                for (const point of result.points) {
+                    points.push({
+                        num: points.length + 1,
+                        time: new Date().toLocaleTimeString(),
+                        x: point.voltage,
+                        y: point.current
+                    });
+                }
+                if (result.points.length) {
+                    updateGraph();
+                    renderTable(points);
+                }
+                cursor = result.next_cursor;
+                if (result.has_more) continue;
+                if (!result.is_processing) {
+                    if (result.error) throw new Error(result.error);
+                    return;
+                }
+                await delay(500);
             }
         }
 

@@ -12,6 +12,7 @@ from queue import Full
 from queue import Empty
 from manager.app import Application
 from manager.board import Connector
+from manager.remote import RemoteOperationError
 from manager.service.saves import save_list_to_bytearray
 from manager.service import a2r
 from manager.model.src import create_empty_db_crossbar
@@ -145,7 +146,7 @@ class Manager(Application):
                                                       attempts = int(self.ap_config['connector']['attempts_to_kick']),
                                                       timeout = float(self.ap_config["connector"]["timeout"]))
         elif 'address' in kwargs:
-            self.connected_flag = self.conn.open_port(address = kwargs['address'])
+            self.connected_flag = self.conn.open_port(**kwargs)
         else:
             # другое подключение
             self.connected_flag = self.conn.open_port()
@@ -248,7 +249,12 @@ class Manager(Application):
                 self.lock.acquire()
                 # ВАЖНО: всё что в теле цикла влияет на быстродействие
                 # посылаем задачу в плату
-                result = self.conn.impact(task[0])
+                try:
+                    result = self.conn.impact(task[0])
+                except RemoteOperationError as error:
+                    self.ap_logger.error("Команда удалённой платы прервана: %s", error)
+                    self.lock.release()
+                    break
                 # добавляем результат в журнал эксперимента
                 try:
                     self.results.put((task[0], result[0]), block=False)

@@ -79,20 +79,14 @@ class Connector():
 
         open_flag = False
         if self.board_type == 'remote':
-            try:
-                from manager.remote import RemoteConnect
-                self.interface = RemoteConnect()
-                if 'address' in kwargs:
-                    self.address = kwargs['address']
-                    print(self.address)
-                if len(self.address.split(":")) == 2:
-                    open_flag = self.interface.connect(self.address)
-                else:
-                    open_flag = self.interface.connect()
-            except ModuleNotFoundError:
-                pass
-            except Exception as e:
-                print("Ошибка при подключении интерфейса RemoteConnect: ", e)
+            from manager.remote import RemoteConnect
+
+            self.interface = RemoteConnect()
+            open_flag = self.interface.connect(
+                kwargs.get("address"), kwargs.get("secret_key"),
+                create=kwargs.get("create_session", False),
+                reuse_existing=True,
+            )
         else:
             if self.cb_type == 'simulator':
                 # загрузка симулятора
@@ -315,18 +309,7 @@ class Connector():
         """
         # работа с реальным кроссбаром
         if self.board_type == 'remote':
-            status = self.interface.send_task(task)
-            print(task)
-            status = False
-            timeout = 1000
-            res = (0, 0)
-            while timeout:
-                status = self.interface.check_data(mode='result')
-                if status:
-                    _, res = self.interface.get_result()
-                    break
-                timeout -= 1
-            print(res)
+            res = self.interface.execute_checked(task)
         else:
             if self.cb_type == 'real':
                 if self.board_type in ['memardboard_single', 'memardboard_crossbar']:

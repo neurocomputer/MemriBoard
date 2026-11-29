@@ -248,10 +248,35 @@
             </property>
            </widget>
           </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="session_key_layout">
+          <item>
+           <widget class="QLabel" name="label_session_key">
+            <property name="text">
+             <string>Ключ безопасности</string>
+            </property>
+            <property name="buddy">
+             <cstring>lineedit_session_key</cstring>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLineEdit" name="lineedit_session_key">
+            <property name="echoMode">
+             <enum>QLineEdit::Password</enum>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="session_actions">
           <item>
            <widget class="QPushButton" name="button_connect">
             <property name="text">
-             <string>Подключиться</string>
+             <string>Войти по ключу</string>
             </property>
            </widget>
           </item>

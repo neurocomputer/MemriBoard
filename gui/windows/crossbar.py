@@ -328,12 +328,17 @@ class Window(QMainWindow):
         self.apply_dialog = Apply(parent=self)
         self.apply_dialog.show()
 
-    def show_settings_dialog(self) -> None:
+    def show_settings_dialog(self, *, server_address=None) -> None:
         """
         Показать окно настроек
         """
         if not hasattr(self, 'settings_dialog'):
             self.settings_dialog = Settings(parent=self)
+        if server_address is not None:
+            ui = self.settings_dialog.ui
+            ui.lineedit_uri.setText(server_address)
+            ui.tab_settings.setCurrentWidget(ui.tab_2)
+            ui.lineedit_session_key.setFocus()
         self.settings_dialog.show()
 
     def show_testing_dialog(self) -> None:
@@ -695,6 +700,8 @@ class Window(QMainWindow):
         if self.help_dialog is not None:
             self.help_dialog.close()
         # закрытие программы
+        if hasattr(self, "settings_dialog"):
+            self.settings_dialog.stop_remote_worker()
         self.man.abort()
         self.man.close()
         time.sleep(0.1) # может и не надо
