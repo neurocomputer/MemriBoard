@@ -7,10 +7,29 @@ import random
 import shutil
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 from manager.board import Connector
-from simulator.src import create_crossbar_array
+from manager.service import d2v
+from simulator.src import BoardSimulator, create_crossbar_array
+
+
+class BatchConversionTests(unittest.TestCase):
+    def test_dac_codes_are_decoded_once_across_batches(self) -> None:
+        # Exercise CUDA batch preparation without requiring a GPU.
+        sim = BoardSimulator(backend='cpu')
+        sim.crossbar = []
+        sim.read_engine = Mock()
+        codes = [0, 41] * 16
+        convert = Mock(wraps=d2v)
+        with patch('simulator.src.d2v', convert), patch('simulator.conversions.d2v', convert):
+            sim.mode_mvm_many([(0, codes), (1, codes)])
+            sim.mode_mvm_many([(2, codes)])
+        self.assertEqual(convert.call_count, 2)
+        board = sim.config['board']
+        expected = [d2v(int(board['dac_bit']), float(board['vol_ref_dac']), v) for v in codes]
+        self.assertEqual(sim.read_engine.mvm_batch.call_args.args[1], [(2, expected)])
 
 
 class BackendTests(unittest.TestCase):

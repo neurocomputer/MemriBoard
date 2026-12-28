@@ -236,8 +236,8 @@ class BoardSimulator:
     def mode_mvm_many(self, commands):
         """Internal SIM batch; Connector remains the public entry point."""
         board = self.config['board']
-        decoded = [(wl,[d2v(int(board['dac_bit']),float(board['vol_ref_dac']),v)
-                        for v in volts]) for wl,volts in commands]
+        decode = self.conversions.decode
+        decoded = [(wl, list(map(decode, volts))) for wl, volts in commands]
         return self.read_engine.mvm_batch(self.crossbar,decoded,
             gain=float(board['gain']),sum_gain=float(board['sum_gain']),
             adc_bit=int(board['adc_bit']),vol_ref_adc=float(board['vol_ref_adc']))
